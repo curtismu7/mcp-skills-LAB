@@ -23,3 +23,9 @@ for (const name of ["localStorage", "sessionStorage"]) {
     });
   }
 }
+
+// The vendored floating-dialog suite renders real components; without cleanup each
+// test's DOM piles onto the next and half the suite fails.
+import { cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
+afterEach(() => { cleanup(); });

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ShelfLink from "./components/ShelfLink.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
 import TopMenu from "./top-menu/TopMenu";
+import HelpDialog from "./help-dialog/HelpDialog.jsx";
+import { HELP_SECTIONS } from "./helpContent";
 import Overview from "./pages/Overview.jsx";
 import Skills from "./pages/Skills.jsx";
 import Verifier from "./pages/Verifier.jsx";
@@ -35,6 +37,7 @@ export default function App() {
   const [resetMsg, setResetMsg] = useState("");
   const [lastVerify, setLastVerify] = useState(null);
   const [verifyData, setVerifyData] = useState({ runs: {}, control: {} }); // kept here so the results survive a change of tab
+  const [helpOpen, setHelpOpen] = useState(false);
   const mainRef = useRef(null);
 
   useEffect(() => { getInfo().then(setInfo).catch(() => {}); getTalkTrack().then((t) => setTalk(t.talkTrack)).catch(() => {}); }, []);
@@ -84,7 +87,7 @@ export default function App() {
             theme={{ value: theme, onChange: pickTheme }}
             present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
             talkTrack={{ active: say.length > 0 && presenter, onToggle: () => setPresenter((v) => !v) }}
-            help={{ href: "https://github.com/curtismu7/mcp-skills-LAB#readme" }}
+            help={{ onClick: () => setHelpOpen(true), title: "What this lab is, and what is simulated" }}
             version={info?.demo?.version || null}
             onReset={onReset}
           >
@@ -108,6 +111,7 @@ export default function App() {
         )}
         <Page info={info} dataKey={dataKey} resetKey={resetKey} presenter={presenter} talk={talk} lastVerify={lastVerify} setLastVerify={setLastVerify} verifyData={verifyData} setVerifyData={setVerifyData} />
       </main>
+      <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/mcp-skills-LAB#readme" />
     </div>
   );
 }

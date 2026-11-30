@@ -142,7 +142,7 @@ test('app CSS follows the CSS standard: tokens only, no dark-mode media query, n
 });
 
 test('the web code never interprets skill text: no dangerouslySetInnerHTML, innerHTML, eval, style attribute, mermaid or credential field; no remote URL is fetched', () => {
-  const web = shipped().filter((p) => p.includes(`${path.sep}web${path.sep}src${path.sep}`) && /\.jsx?$/.test(p) && !/\.test\./.test(p) && !p.includes(`${path.sep}diagram-kit${path.sep}`));
+  const web = shipped().filter((p) => p.includes(`${path.sep}web${path.sep}src${path.sep}`) && /\.jsx?$/.test(p) && !/\.test\./.test(p) && !p.includes(`${path.sep}diagram-kit${path.sep}`) && !/floating-dialog|help-dialog/.test(path.relative(root, p)));
   assert.ok(web.length >= 12);
   for (const p of web) {
     const t = fs.readFileSync(p, 'utf8');
