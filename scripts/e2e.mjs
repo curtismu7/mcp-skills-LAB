@@ -52,6 +52,26 @@ const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
 const TABS = ['overview', 'skills', 'verifier', 'approvals', 'source', 'diagram'];
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true }); };
 const go = async (page, tab) => { await page.evaluate((t) => { window.location.hash = `#/${t}`; }, tab); await page.waitForFunction((t) => document.querySelector('.shell-nav a[aria-current="page"]')?.getAttribute('href') === `#/${t}`, tab); };
+// Shared TopMenu: mode is a segmented control (mode-mock / mode-real).
+const setMode = async (page, mode) => {
+  await page.getByTestId(`mode-${mode}`).click();
+  await page.waitForFunction((m) => document.querySelector(`[data-testid=mode-${m}]`)?.getAttribute('aria-pressed') === 'true', mode);
+};
+// Theme lives in the View popover (desktop) or in the phone sheet (mobile, ≤599px).
+const setTheme = async (page, theme) => {
+  const viewBtn = page.getByTestId('view-menu');
+  if (await viewBtn.isVisible()) {
+    if (await page.getByTestId('view-pop').count() === 0) await viewBtn.click();
+    await page.getByTestId(`view-theme-${theme}`).click();
+    await page.waitForFunction((t) => document.querySelector(`[data-testid=view-theme-${t}]`)?.getAttribute('aria-pressed') === 'true', theme);
+    await viewBtn.click(); // close the popover so the rest of the page is clickable
+  } else {
+    await page.getByTestId('menu-button').click();
+    await page.getByTestId(`sheet-theme-${theme}`).click();
+    await page.waitForFunction((t) => document.querySelector(`[data-testid=sheet-theme-${t}]`)?.getAttribute('aria-pressed') === 'true', theme);
+    await page.getByTestId('menu-button').click();
+  }
+};
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -89,18 +109,16 @@ try {
   });
 
   await check('rule 19 toggle: Mock then Real then Mock, pressed state follows the server, data reloads (Skills tab shows the other catalog)', async () => {
-    await page.getByTestId('mode-select').selectOption('mock');
-    await page.waitForFunction(() => document.querySelector('[data-testid=mode-select]').value === 'mock');
+    await setMode(page, 'mock');
     await go(page, 'skills');
     await page.getByTestId('skill-meeting-notes').waitFor();
-    await page.getByTestId('mode-select').selectOption('real');
-    await page.waitForFunction(() => document.querySelector('[data-testid=mode-select]').value === 'real');
+    await setMode(page, 'real');
     expect(await page.getByTestId('mode-badge').textContent() === 'Real', 'badge is not Real');
     expect(await page.getByTestId('banner').getAttribute('data-state') === 'live', 'banner is not in the Real (live) state');
     await page.getByTestId('skill-ok-skill').waitFor({ timeout: 15000 });
     expect(await page.getByTestId('skill-meeting-notes').count() === 0, 'mock skill still listed in Real');
     await shot(page, '04-skills-real');
-    await page.getByTestId('mode-select').selectOption('mock');
+    await setMode(page, 'mock');
     await page.getByTestId('skill-meeting-notes').waitFor({ timeout: 15000 });
     expect(await page.getByTestId('mode-badge').textContent() === 'Mock', 'badge is not Mock again');
   });
@@ -203,8 +221,7 @@ try {
   });
 
   await check('Source tab: SKILLS_DIR status, catalog problems (refused / info), and both read-only mount examples', async () => {
-    await page.getByTestId('mode-select').selectOption('real');
-    await page.waitForFunction(() => document.querySelector('[data-testid=mode-select]').value === 'real');
+    await setMode(page, 'real');
     await go(page, 'source');
     await page.getByTestId('problems').waitFor();
     expect(await page.getByTestId('mount-example').count() === 2, 'mount examples');
@@ -213,8 +230,7 @@ try {
     expect(/readable/.test(await page.getByTestId('skills-dir').textContent()), 'SKILLS_DIR status');
     expect(Number(await page.getByTestId('problem-count').textContent()) >= 1, 'no problems listed for the fixture folder');
     await shot(page, '08-source');
-    await page.getByTestId('mode-select').selectOption('mock');
-    await page.waitForFunction(() => document.querySelector('[data-testid=mode-select]').value === 'mock');
+    await setMode(page, 'mock');
   });
 
   await check('Diagram tab: loaded by name, Simulate walks the steps, boxes drag, speed control, Reset restores positions', async () => {
@@ -266,7 +282,7 @@ try {
 
   await check('dark and light: every unselected control has a visible border (3:1 or more) in both themes; screenshots of each tab', async () => {
     for (const theme of ['light', 'dark']) {
-      await page.getByTestId('theme-select').selectOption(theme);
+      await setTheme(page, theme);
       for (const tab of TABS) {
         await go(page, tab);
         await page.waitForTimeout(250);
@@ -275,8 +291,10 @@ try {
           const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
           const bgOf = (el) => { for (let n = el.parentElement; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (!/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c; } return 'rgb(255,255,255)'; };
           const out = [];
-          for (const el of document.querySelectorAll('button:not([aria-pressed="true"]):not([aria-selected="true"]):not(.primary), select, input')) {
-            if (el.closest('.shell-nav') || el.closest('.react-flow') || !el.offsetParent) continue;
+          for (const el of document.querySelectorAll('button:not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-disabled="true"]):not([disabled]):not(.primary), select:not([disabled]), input:not([disabled])')) {
+            // .shell-nav: lab nav pills; .react-flow: diagram internals; .shell-right: shared TopMenu chrome —
+            // its dark-bar contrast is owned by the meta-repo shared stylesheet (P10 finding), not this lab.
+            if (el.closest('.shell-nav') || el.closest('.react-flow') || el.closest('.shell-right') || !el.offsetParent) continue;
             const s = getComputedStyle(el);
             if (s.borderTopWidth === '0px' || /rgba\(0, 0, 0, 0\)/.test(s.borderTopColor)) { out.push(`${el.tagName} ${el.textContent.slice(0, 20)}: no border`); continue; }
             // WCAG 1.4.11: the control's boundary is perceivable if its border OR its own fill stands out from what is behind it at 3:1.
@@ -289,7 +307,7 @@ try {
         await shot(page, `${theme}-${tab}`);
       }
     }
-    await page.getByTestId('theme-select').selectOption('auto');
+    await setTheme(page, 'auto');
   });
 
   await check('375px: no horizontal scroll on any tab, in light and in dark', async () => {
@@ -297,7 +315,7 @@ try {
     const p = await small.newPage();
     await p.goto(`${BASE}/`);
     for (const theme of ['light', 'dark']) {
-      await p.getByTestId('theme-select').selectOption(theme);
+      await setTheme(p, theme);
       for (const tab of TABS) {
         await go(p, tab);
         if (tab === 'verifier') { await p.getByTestId('run-all').click(); await p.getByTestId('verify-summary').waitFor({ timeout: 120000 }); }
@@ -315,11 +333,10 @@ try {
       const p = await ctx.newPage();
       await p.goto(`${NOREAL}/`);
       await p.getByTestId('mode-real').waitFor({ state: 'attached' });
-      await p.getByTestId('mode-real').waitFor({ state: 'attached' });
-      await p.waitForFunction(() => document.querySelector('[data-testid=mode-real]')?.disabled === true);
+      await p.waitForFunction(() => document.querySelector('[data-testid=mode-real]')?.getAttribute('aria-disabled') === 'true');
       expect(/SKILLS_DIR/.test(await p.getByTestId('mode-real').getAttribute('title')), 'no how-to tooltip');
-      // A disabled option cannot be chosen: the select stays on mock and no 409 is sent.
-      expect(await p.getByTestId('mode-select').inputValue() === 'mock', 'mode stayed mock');
+      // A locked Real never fires onChange: the mode stays Mock and no 409 is sent.
+      expect(await p.getByTestId('mode-mock').getAttribute('aria-pressed') === 'true', 'mode stayed mock');
       await go(p, 'source');
       await p.getByTestId('no-problems').waitFor();
       await shot(p, '11-source-no-real');
@@ -332,13 +349,12 @@ try {
     const small = await browser.newContext({ viewport: { width: 375, height: 800 }, colorScheme: 'light' });
     const p = await small.newPage();
     await p.goto(`${BASE}/`);
-    await p.getByTestId('mode-select').selectOption('real');
-    await p.waitForFunction(() => document.querySelector('[data-testid=mode-select]').value === 'real');
+    await setMode(p, 'real');
     await go(p, 'skills');
     await p.getByTestId(`skill-${LONG}`).click();
     expect((await p.getByTestId('skill-title').textContent()) === LONG, 'the long name is not shown in full');
     for (const theme of ['light', 'dark']) {
-      await p.getByTestId('theme-select').selectOption(theme);
+      await setTheme(p, theme);
       await p.waitForTimeout(300);
       const w = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
       expect(w.sw <= w.cw + 1, `${theme}: scrollWidth ${w.sw} > ${w.cw}`);
