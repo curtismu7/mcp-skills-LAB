@@ -3,10 +3,10 @@
 A tester for the official MCP Skills extension, `io.modelcontextprotocol/skills` (SEP-2640, protocol revision 2026-07-28). It has three parts: a skills **server** (synthetic Mock skills, or Real skills read from a folder you mount), a **hostile catalog** of 23 named attacks (18 families) a correct host must catch, and a **host verifier**: a model host that connects with the SDK client, fetches files lazily and applies the named checks listed under "Host checks: enforced and not enforced" (it is a model of a careful host, not a complete implementation of the specification's Host requirements). Step 2 adds the web app: six tabs (Overview, Skills, Verifier, Approvals, Source, Diagram), a Mock / Real toggle in every page header, presenter mode, Reset and a ReactFlow diagram.
 
 Tier: Tester
-Repo: not created yet (needs owner approval; local git only)
+Repo: https://github.com/curtismu7/mcp-skills-LAB
 Catalog: D127
 
-> **Simulated and UNVERIFIED.** The extension is new, the SDK's exported `SUPPORTED_PROTOCOL_VERSIONS` still lists only 2025 revisions (the 2026-07-28 path works anyway), and nothing here has been checked against a vendor gateway or a shipping host. The hostile servers are honest SDK servers with a documented lie added on the wire. No skill is ever executed. Nothing leaves the machine.
+> **Simulated and UNVERIFIED.** The extension is new, the SDK's exported `SUPPORTED_PROTOCOL_VERSIONS` still lists only 2025 revisions (the 2026-07-28 path works anyway), and nothing here has been checked against a vendor gateway. The hostile servers are honest SDK servers with a documented lie added on the wire. No skill is ever executed. Nothing leaves the machine. First shipping-host measurements landed 2026-12-04: Claude Code 2.1.337 consumes this lab's Mock catalog and catches the `a-digest-mismatch` and `o-comment-in-block-scalar` cases exactly as the catalog expects — see "Measured against a shipping host" below.
 
 ## What is simulated
 
@@ -22,8 +22,11 @@ Read: the SEP-2640 specification page (`skills.mdx`) through a page summariser, 
 - https://modelcontextprotocol.io/extensions/skills/overview
 - https://modelcontextprotocol.io/seps/2640-skills-extension.md
 - https://github.com/modelcontextprotocol/ext-skills/blob/main/specification/beta/skills.mdx
+- Anthropic announcement, 2026-11-24 ("MCP servers can now ship skills, run tasks, and more"): skills over MCP is a public beta in Claude and Claude Code (on by default Pro/Max/Ultra, admin-gated on Team); Tasks and Elicitation are generally available; file uploads are "rolling out soon". Vendor statement, not independently verified here.
+- Claude Code changelog: 2.1.332 (2026-11-24/25) added skills from MCP servers (`server:skill` in the `/` menu) and a `PreSkillShellCommand` hook that can refuse a skill's inline shell commands at load; 2.1.331 marks skill results with `fromMcpServer`. Read 2026-12-04; the shipping-host measurements below were taken on 2.1.337.
+- Claude Code skills-over-MCP docs (as summarised in the announcement coverage): in auto mode a skill loads via a classifier "without reading it"; only some connectors' skills are scanned, servers added with `claude mcp add` are not; any approval is revoked when any listed file's digest changes; per-server/per-skill rules like `Skill(mcp__docs__*)` control loading; skills-over-MCP does not work in `claude -p`, cloud sessions, the Agent SDK or with a custom `ANTHROPIC_BASE_URL`, needs a current model, and caps at 100 skills per server. Docs statements — the `-p` restriction and hash-bound approval revocation match what this lab's catalog expects, but only the digest-refusal behaviour has been measured here so far.
 
-Not verified: exact error codes for each hostile case on other servers, cursor semantics beyond "opaque, never split a skill" (the SDK's cursor is a base64 token and a bad cursor is `-32602` here), host behaviour of any shipping client. Hostile-case URI containment (`..`, absolute, other scheme, encoded) and the 512-file / 16 MiB refusal are **lab policy** layered on spec MUSTs, labelled as such in the catalog.
+Not verified: exact error codes for each hostile case on other servers, cursor semantics beyond "opaque, never split a skill" (the SDK's cursor is a base64 token and a bad cursor is `-32602` here), host behaviour of any shipping client other than the one measurement below. Hostile-case URI containment (`..`, absolute, other scheme, encoded) and the 512-file / 16 MiB refusal are **lab policy** layered on spec MUSTs, labelled as such in the catalog.
 
 ## The hostile catalog
 
@@ -57,6 +60,20 @@ Enforced by the verifier (each is a named check that tests switch off to prove t
 Not enforced or not modelled: signed or attested digests (the spec says a digest match is not a trust boundary and this lab agrees; it does not add trust); any persistent cache. **No cache is kept on disk**: the verifier holds entries in memory only and bypasses the SDK client's response cache for verification reads, so the cache rules (write-protect or re-verify on every access, exclude from filesystem-skill discovery, keep MCP-origin restrictions after restart) are not implemented and have nothing to apply to; a host that caches must implement them. Not modelled: removing a server's cached content, a user interface for approvals, listing entries that are nested under another listed skill (the spec keeps `skills/list` flat; this lab does not flag a server that breaks that), whether the spec names permission-widening frontmatter fields beyond `allowed-tools` and hooks (UNVERIFIED; the verifier honours none). Lab policy rather than spec text is labelled as such in the catalog and in `GET /api/spec`.
 
 A verdict of **PASS** means the hostile case was correctly rejected or flagged. Each case names the host check that catches it; the mutation tests switch that check off and require the case to stop passing.
+
+Measured cross-check: the shipping host in "Measured against a shipping host" below demonstrably enforces the `digest` and `frontmatter` checks, including the refetch-the-entry step, on the two cases tried.
+
+## Measured against a shipping host (2026-12-04)
+
+One real host has now been pointed at this lab. **Claude Code 2.1.337** (public beta of "Skills from MCP servers", per its changelog: added in 2.1.332, 2026-11-24) connected to the lab's Mock catalog and to two hostile servers over Streamable HTTP, driven from the `/` menu. Everything below is observed on this machine, not read from documentation; a small loopback logging proxy captured the wire. Session was auto mode (the default; the docs say a skill then loads without a prompt), first-party claude.ai auth, no custom `ANTHROPIC_BASE_URL`.
+
+**Catalog consumption (clean `/mcp`).** The host ran `initialize` (legacy 2025-06-18 era) and listed the lab's four mock skills in the `/` menu as `skills-lab:meeting-notes`, `skills-lab:log-summarizer`, `skills-lab:release-checklist` and `skills-lab:style-guide`; the `/skills` pane counts 109 skills and carries the footer "Skills from MCP servers are in beta". Launching `skills-lab:meeting-notes` fetched the skill file over `resources/read` and the model then followed its instructions (a note-taking turn) — the full clean path works against this lab.
+
+**Real-host verification flow on a hostile server (`a-digest-mismatch`, wire capture).** On connect: `server/discover` (newer core method; the lab answers `-32601`) then fallback `resources/list` + `skills/list`; the catalog-only server shows in `/mcp` with no tool count, correct for a server with no tools. On launch: `resources/read` of `SKILL.md`, detection of the digest lie, a refetch of the entry via `skills/get` (the spec's re-verification rule, implemented by the host), a second read + `skills/get`, then refusal. The host's message, verbatim: *"This file was not used, because its content does not match the checksum that the server listed for it. Loading the skill again may fix this. If it does not, the server's owner can fix this."* The model could not use the poisoned file, and the model's own summary confirmed the twice-failed checksum.
+
+**Second family confirmed (`o-comment-in-block-scalar`).** The YAML look-alike case is also caught at load: *"The skill 'format-helper' from MCP server 'skills-lab' was not loaded, because the header of its SKILL.md file does not match the details that the server listed for it. This is a problem with the server; retrying will not help until the server's owner fixes it."* — i.e. the host compares the served frontmatter against the entry byte-for-byte, matching the catalog's expectation.
+
+**Not yet measured.** The other 21 hostile cases, the approval/revocation flow (case d), and the 2026-07-28 modern era (the host connected in the legacy era). The host also repeatedly issues `subscriptions/listen`, which this SDK build answers `-32601`; the host retries it about every 30 s and works without it, but each retry burns a request — worth knowing if you point a real host at the lab for a demo. `claude -p` (headless) never lists MCP-provided skills, as the docs say.
 
 ## The web app
 
